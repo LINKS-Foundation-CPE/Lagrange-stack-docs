@@ -1,9 +1,17 @@
 # CI for the Lagrange technical documentation.
 #
-# Two jobs:
-#   build — runs on every branch and merge request, so a broken link or a page
-#           missing from the nav fails review instead of the deploy.
-#   pages — deploys GitLab Pages, default branch only.
+# Jobs:
+#   build          — runs on every branch and merge request, so a broken link or
+#                    a page missing from the nav fails review instead of the deploy.
+#   pages          — deploys GitLab Pages, default branch only.
+#   public-guard   — on `public` only: fails if the internal development/ folder
+#                    appears anywhere in its history.
+#   publish-github — on `public` only, manual: pushes `public` to GitHub `main`,
+#                    and only after public-guard has passed. Needs the masked,
+#                    protected variable GITHUB_PUBLISH_TOKEN.
+#
+# build and pages only run when the site's inputs change, so a push that only
+# touches development/ (the internal development journal) starts no pipeline.
 #
 # The GitHub Pages counterpart lives in .github/workflows/pages.yml. Both CI
 # files are tracked on every branch (including the public one) so that `public`
@@ -19,6 +27,13 @@ stages:
   - build
   - deploy
 
+.site_inputs:
+  changes: &site_inputs
+    - docs/**/*
+    - mkdocs.yml
+    - requirements.txt
+    - .gitlab-ci.yml
+
 # --strict turns warnings into errors: broken internal links, pages absent from
 # the nav, and unreadable references all fail here.
 build:
@@ -31,7 +46,9 @@ build:
     expire_in: 1 week
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes: *site_inputs
     - if: '$CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH'
+      changes: *site_inputs
 
 pages:
   stage: deploy
@@ -42,3 +59,38 @@ pages:
       - public
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes: *site_inputs
+
+# --- Keeping development/ off the public mirror -----------------------------
+# development/ is internal and lives on main only. `public` is fed by
+# deliberate cherry-picks; these two jobs make sure nothing from development/
+# is ever published, whatever happened locally (see development/README.md on
+# main, and .pre-commit-config.yaml for the local pre-push hook).
+
+.git_only:
+  image:
+    name: alpine/git:latest
+    entrypoint: [""]
+  before_script: []
+  variables:
+    GIT_DEPTH: "0"          # the guard checks the whole history, not the tip
+
+public-guard:
+  extends: .git_only
+  stage: build
+  script:
+    - sh scripts/check-no-development.sh HEAD
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "public"'
+
+publish-github:
+  extends: .git_only
+  stage: deploy
+  needs: [public-guard]
+  script:
+    - test -n "${GITHUB_PUBLISH_TOKEN:-}" || { echo "GITHUB_PUBLISH_TOKEN is not set (masked + protected, on a protected public branch)"; exit 1; }
+    - sh scripts/check-no-development.sh HEAD
+    - git push "https://x-access-token:${GITHUB_PUBLISH_TOKEN}@github.com/LINKS-Foundation-CPE/Lagrange-stack-docs.git" "HEAD:refs/heads/main"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "public"'
+      when: manual

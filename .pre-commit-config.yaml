@@ -1,0 +1,16 @@
+# Local safeguard: the internal development/ folder must never be pushed to the
+# `public` branch or to GitHub. Install once per clone:
+#   pip install pre-commit && pre-commit install
+# (default_install_hook_types makes that install the pre-push hook.)
+# The CI job `public-guard` repeats the check server-side.
+default_install_hook_types: [pre-push]
+repos:
+  - repo: local
+    hooks:
+      - id: no-development-on-public
+        name: keep development/ off public and GitHub
+        entry: scripts/check-no-development.sh
+        language: script
+        stages: [pre-push]
+        always_run: true
+        pass_filenames: false

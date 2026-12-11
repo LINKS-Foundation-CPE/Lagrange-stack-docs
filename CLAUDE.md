@@ -53,8 +53,12 @@ docs/
 ├── development/         # toolchains and gates, extending, releases and publishing
 ├── about/               # project, status, known gaps, licensing
 └── assets/              # partner logos
-.gitlab-ci.yml           # build check on branches/MRs + GitLab Pages from default branch
+.gitlab-ci.yml           # build check on branches/MRs + GitLab Pages from default branch,
+                         # plus the public-branch guard and the manual GitHub publish job
 .github/workflows/       # GitHub Pages from GitHub main
+.pre-commit-config.yaml  # pre-push hook: refuses to push development/ to public or GitHub
+scripts/check-no-development.sh
+development/             # INTERNAL, main only, never on public (see below)
 ```
 
 Where content goes, when it is not obvious:
@@ -65,6 +69,23 @@ Where content goes, when it is not obvious:
 - **"What is this component"** → `components/`, kept short and linking outward.
 
 If a fact belongs in two places, put it in `reference/` and link to it.
+
+## The internal `development/` folder
+
+On `main` (never on `public`) a top-level `development/` folder, outside `docs/`
+so MkDocs never builds it, holds the development state of the stack: STATUS,
+decisions, a journal and design notes. Its `README.md` is the entry point for
+anyone picking up development work. It is **not** part of the site and must
+never be published:
+
+- Keep commits that touch `development/` separate from commits that touch the
+  site, so site commits can be cherry-picked to `public` cleanly.
+- Install the pre-push hook once per clone:
+  `pip install pre-commit && pre-commit install`. It refuses a push to `public`
+  or to any GitHub remote whose history touches `development/`.
+- On `public`, the CI job `public-guard` repeats that check, and
+  `publish-github` (manual) is the way to push to GitHub, only after the guard
+  passes.
 
 ## Branches and publishing
 
@@ -100,11 +121,15 @@ fill the published URL into `mkdocs.yml` (`site_url`) and `README.md`.
 
 ```bash
 git checkout public
-git cherry-pick <commit-sha>     # repeat for each commit to publish
-git push origin public
-git push github public:main
+git cherry-pick <commit-sha>     # repeat for each commit to publish; never one touching development/
+git push origin public           # the pre-push hook and the public-guard CI job check it
 git checkout main
 ```
+
+Then publish to GitHub by playing the manual `publish-github` job on the
+`public` pipeline. It needs the masked, protected CI variable
+`GITHUB_PUBLISH_TOKEN`. Until that is set up, `git push github public:main`
+by hand still works, and the pre-push hook checks it.
 
 **Review every cherry-pick before pushing.** `public` is the gate that keeps
 internal detail out of the mirror. Never `git push github main:main`, and never
